@@ -94,8 +94,8 @@ instance Ord Score where
 padFrameId :: FrameId
 padFrameId = FrameId 0
 
-padFrameName :: String
-padFrameName = "<pad>"
+pad :: String
+pad = "<pad>"
 
 data Symbols = Symbols
   { symToId :: !(M.Map String FrameId),
@@ -105,7 +105,7 @@ data Symbols = Symbols
 buildSymbols :: [[String]] -> Symbols
 buildSymbols traces =
   let raw = S.toAscList (S.fromList (concat traces))
-      names = padFrameName : filter (/= padFrameName) raw
+      names = pad : filter (/= pad) raw
    in Symbols
         { symToId = M.fromList (zip names [FrameId i | i <- [0 :: Int ..]]),
           symNames = B.fromList names
@@ -262,11 +262,11 @@ collectConstMismatches slots row =
     slots
 
 refineExistingVar ::
-  U.Vector Int ->
-  IM.IntMap [FrameId] ->
-  (VarId, IM.IntMap SlotPat, IM.IntMap [FrameId]) ->
-  Int ->
-  [Int] ->
+  U.Vector Int -> -- row
+  IM.IntMap [FrameId] -> -- old cols
+  (VarId, IM.IntMap SlotPat, IM.IntMap [FrameId]) -> -- accum state
+  Int -> -- old var
+  [Int] -> -- positions
   (VarId, IM.IntMap SlotPat, IM.IntMap [FrameId])
 refineExistingVar row oldCols (!nextV, !slotMap, !varCols) oldV posns =
   let oldVar = VarId oldV
@@ -299,9 +299,9 @@ refineExistingVar row oldCols (!nextV, !slotMap, !varCols) oldV posns =
                 rest
 
 refineConstMismatchGroup ::
-  Int ->
-  (VarId, IM.IntMap SlotPat, IM.IntMap [FrameId]) ->
-  ((FrameId, FrameId), [Int]) ->
+  Int -> -- old count
+  (VarId, IM.IntMap SlotPat, IM.IntMap [FrameId]) -> -- accum state
+  ((FrameId, FrameId), [Int]) -> -- mismatch group
   (VarId, IM.IntMap SlotPat, IM.IntMap [FrameId])
 refineConstMismatchGroup oldCount (!nextV, !slotMap, !varCols) ((oldF, newF), posns) =
   let VarId v = nextV
@@ -424,7 +424,11 @@ detectUbiquitous pct occ
             c / n >= pct
         ]
 
-anchorIndex :: AnchorPolicy -> FrameId -> U.Vector Int -> Maybe Int
+anchorIndex ::
+  AnchorPolicy -> -- policy
+  FrameId -> -- anchor id
+  U.Vector Int -> -- trace row
+  Maybe Int
 anchorIndex FirstOccurrence fid =
   U.ifoldl' (\acc i x -> if x == unFrameId fid then acc <|> Just i else acc) Nothing
   where
@@ -433,7 +437,12 @@ anchorIndex FirstOccurrence fid =
 anchorIndex LastOccurrence fid =
   U.ifoldl' (\acc i x -> if x == unFrameId fid then Just i else acc) Nothing
 
-windowAround :: AnchorPolicy -> Int -> FrameId -> U.Vector Int -> U.Vector Int
+windowAround ::
+  AnchorPolicy -> -- policy
+  Int -> -- radius
+  FrameId -> -- anchor id
+  U.Vector Int -> -- trace row
+  U.Vector Int
 windowAround policy radius anchor tr =
   case anchorIndex policy anchor tr of
     Nothing ->
@@ -503,7 +512,12 @@ candidateScore Candidate {..} =
       scLeafDist = caLeafDist
     }
 
-leafDistance :: AnchorPolicy -> TraceStore -> FrameId -> TraceId -> Int
+leafDistance ::
+  AnchorPolicy -> -- policy
+  TraceStore -> -- store
+  FrameId -> -- anchor id
+  TraceId -> -- trace id
+  Int
 leafDistance policy store fid tid =
   case anchorIndex policy fid (traceSlice store tid) of
     Nothing -> maxBound `quot` 4
@@ -511,7 +525,13 @@ leafDistance policy store fid tid =
       let tr = traceSlice store tid
        in U.length tr - 1 - idx
 
-buildCandidate :: Config -> TraceStore -> FrameOcc -> BitVec -> FrameId -> Candidate
+buildCandidate ::
+  Config -> -- config
+  TraceStore -> -- store
+  FrameOcc -> -- occ stats
+  BitVec -> -- uncovered
+  FrameId -> -- anchor id
+  Candidate
 buildCandidate cfg store occ uncovered fid =
   let globalBits = frameBits occ fid
       cover = andBV globalBits uncovered
@@ -552,7 +572,12 @@ data Analysis = Analysis
     anOrphans :: !BitVec
   }
 
-selectClusters :: Config -> TraceStore -> FrameOcc -> [FrameId] -> [Cluster]
+selectClusters ::
+  Config -> -- config
+  TraceStore -> -- store
+  FrameOcc -> -- occ stats
+  [FrameId] -> -- anchors
+  [Cluster]
 selectClusters cfg store occ anchors = go (fullBV (traceCount store))
   where
     cap =
@@ -590,7 +615,10 @@ selectClusters cfg store occ anchors = go (fullBV (traceCount store))
               countBV (caCover cand) >= cfgMinCluster cfg
           ]
 
-runAnalysis :: Config -> [[String]] -> Analysis
+runAnalysis ::
+  Config -> -- config
+  [[String]] -> -- traces
+  Analysis
 runAnalysis cfg0 traces
   | null traces = error "runAnalysis: empty trace set"
   | otherwise =

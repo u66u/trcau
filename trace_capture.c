@@ -4,12 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#if defined(__x86_64__)
-typedef struct frame {
-  struct frame *prev;
-  void *ret;
-} frame;
-#elif defined(__aarch64__)
+#if defined(__x86_64__) || defined(__aarch64__)
 typedef struct frame {
   struct frame *prev;
   void *ret;
